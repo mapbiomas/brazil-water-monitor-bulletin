@@ -32,6 +32,7 @@
   .hd{height:66px;display:flex;align-items:center;padding:0 26px;position:relative;flex:none}
   .hd img{height:40px}
   .hd h2{position:absolute;left:0;right:0;text-align:center;margin:0;font-size:21px;font-weight:600;pointer-events:none}
+  .hd h2 .hl{color:#fff;background:var(--azul);border-radius:6px;padding:1px 8px;font-weight:700}   /* território do slide: facilita a navegação */
   .hd .num{position:absolute;right:26px;top:12px;width:40px;height:40px;border-radius:50%;background:var(--azul);color:#fff;font-weight:600;display:flex;align-items:center;justify-content:center;font-size:15px}
   .barra{height:5px;flex:none;background:linear-gradient(90deg,#3d7fd4 0 28%,#fff 28% 28.4%,#8bb9ec 28.4% 50%,#fff 50% 50.4%,#4a8fdb 50.4% 74%,#fff 74% 74.4%,#a9cdf3 74.4% 100%)}
   .corpo{flex:1;min-height:0;padding:14px 30px 30px;display:grid;gap:14px}
@@ -48,6 +49,9 @@
   .callout{display:flex;align-items:center;gap:12px}
   .anel{display:flex;align-items:center;gap:8px}
   .anel .p{font-size:30px;font-weight:700;color:var(--azul-esc)}
+  .anel .p.neg{color:var(--verm)}
+  .leg{font-size:12px;display:grid;gap:5px;border-top:1px solid var(--line);padding-top:8px;color:#333}
+  .leg b{font-size:10.5px;letter-spacing:.05em;color:#777;font-weight:600}
   .tit-graf{font-size:14px;font-weight:700;text-align:center;margin-bottom:4px}
   .msg{font-size:12.5px;line-height:1.35;background:#f4f8fd;border-left:4px solid #4a8fdb;border-radius:6px;padding:7px 10px;margin-top:6px}
   .col{display:flex;flex-direction:column;min-height:0;gap:6px}
@@ -56,9 +60,9 @@
   .acoes{position:absolute;top:0;right:0;display:flex;gap:4px}
   .acoes button{font:inherit;font-size:9px;font-weight:600;padding:2px 6px;border:1px solid #d5dbe4;border-radius:6px;background:#fff;cursor:pointer;color:#555}
   .erro{color:var(--verm);font-weight:700}
-  table.rk{width:100%;border-collapse:collapse;font-size:11px}
-  table.rk th{background:#4a8fdb;color:#fff;font-weight:600;padding:3px 6px;text-align:right}
-  table.rk td{padding:2px 6px;text-align:right;border-bottom:1px solid #e8edf4}
+  table.rk{width:100%;border-collapse:collapse;font-size:13px}
+  table.rk th{background:#4a8fdb;color:#fff;font-weight:600;padding:5px 8px;text-align:right}
+  table.rk td{padding:5px 8px;text-align:right;border-bottom:1px solid #e8edf4}
   table.rk th:nth-child(-n+2),table.rk td:nth-child(-n+2){text-align:center}
   table.rk tbody tr:nth-child(even){background:#f4f8fd}
 
@@ -92,8 +96,9 @@
 <script>
 /* =====================================================================
    CONFIGURAÇÃO
-   Planilhas mensais v3 em dados/ e contornos em geo/ (gerados pelo Colab
-   colab/exportar_contornos_boletim.ipynb). Todo mês: trocar os 4 CSVs de dados/.
+   Planilhas mensais v3 em dados/ e contornos em geo/ (exportados por
+   gee/exportar_contornos_boletim.js). Todo mês: trocar os CSVs de dados/
+   (4 obrigatórios + stats_municipio_v3.csv, opcional).
    ===================================================================== */
 const Q = new URLSearchParams(location.search);
 const DADOS_BASE = Q.get('dados') || './dados/';
@@ -106,6 +111,9 @@ const NIVEIS = [
   {ch:'bacia_n1',  arq:'stats_bacia_n1_v3.csv', rot:'Bacias hidrográficas nível 1', sing:'Bacia hidrográfica nível 1', art:'as bacias hidrográficas nível 1', das:'das bacias hidrográficas nível 1', um:'bacia'},
   {ch:'bacia_n2',  arq:'stats_bacia_n2_v3.csv', rot:'Bacias hidrográficas nível 2', sing:'Bacia hidrográfica nível 2', art:'as bacias hidrográficas nível 2', das:'das bacias hidrográficas nível 2', um:'bacia'},
 ];
+// Municípios (opcional): mesma estrutura das outras planilhas + colunas uf e bioma (se houver)
+const MUN = {arq:'stats_municipio_v3.csv', minMediaHa: 100};   // municípios com menos de 100 ha de água média no mês ficam fora do ranking
+const UF_IBGE = {11:'RO',12:'AC',13:'AM',14:'RR',15:'PA',16:'AP',17:'TO',21:'MA',22:'PI',23:'CE',24:'RN',25:'PB',26:'PE',27:'AL',28:'SE',29:'BA',31:'MG',32:'ES',33:'RJ',35:'SP',41:'PR',42:'SC',43:'RS',50:'MS',51:'MT',52:'GO',53:'DF'};
 const EXCLUIR = new Set(['Fernando de Noronha','Ilha de Fernando de Noronha']);
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 const MES3 = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
@@ -183,6 +191,29 @@ function lerNivel(txt, arq, nomesGeo){
   return T;
 }
 
+/** Planilha de municípios → Map chave → {code, name, uf, bioma, serie}. Se houver coluna bioma, cada município × bioma é uma linha do ranking. */
+function lerMunicipios(txt){
+  const rows = parseCSV(txt); const cab = rows[0];
+  const ix = {code: col(cab, ['feature_id','CD_MUN','code','codigo','geocode','id']), name: col(cab, ['nome','name','NM_MUN','municipio','município']),
+              year: col(cab, CAND.year), month: col(cab, CAND.month), area: col(cab, CAND.area),
+              uf: col(cab, ['uf','sigla_uf','SIGLA_UF','estado_sigla']), bioma: col(cab, ['bioma','biome','NM_BIOMA','nome_bioma'])};
+  const falta = ['code','name','year','month','area'].filter(k=>ix[k]<0);
+  if(falta.length) throw new Error(`${MUN.arq}: não achei as colunas ${falta.join(', ')}. Colunas: ${cab.join(', ')}`);
+  const T = new Map();
+  for(let r=1;r<rows.length;r++){
+    const L = rows[r]; const nome = capitalizar((L[ix.name]||'').trim().replace(/^\[|\]$/g,'').trim());
+    const c = normCode(L[ix.code]); if(c==='0' || /^sem fei/i.test(nome)) continue;
+    const a = parseArea(L[ix.area]); const y = parseInt(L[ix.year]); const m = parseInt(L[ix.month]);
+    if(!Number.isFinite(a) || !(m>=1 && m<=12) || !Number.isFinite(y) || y < ANO_INICIO) continue;
+    const bioma = ix.bioma>=0 ? capitalizar((L[ix.bioma]||'').trim().replace(/^\[|\]$/g,'').trim()) : '';
+    const uf = ix.uf>=0 ? (L[ix.uf]||'').trim().toUpperCase() : (c.length===7 ? (UF_IBGE[c.slice(0,2)]||'') : '');
+    const k = bioma ? `${c}|${bioma}` : c;
+    if(!T.has(k)) T.set(k, {code:k, name:nome, uf, bioma, serie:new Map()});
+    const t = T.get(k); t.serie.set(y*100+m, (t.serie.get(y*100+m)||0) + a);
+  }
+  return T;
+}
+
 /* ===================== CÁLCULOS (porta direta do Colab) ===================== */
 const mesAnterior = ref => ref%100===1 ? (Math.floor(ref/100)-1)*100+12 : ref-1;
 const nomeMesAnt = ref => { const a=mesAnterior(ref); return `${MESES[a%100-1].toLowerCase()} de ${Math.floor(a/100)}`; };
@@ -202,10 +233,15 @@ function metricas(serie, ref){
           rankHist: Number.isFinite(dev) ? rankMin(devs, dev) : NaN, nHist: devs.length,
           posMes: rankMin(porMes[mes], agua), nMes: porMes[mes].length};
 }
-function frasePos(pos, n, mes, curta=false){
+function ladoPos(pos, n, dev){
+  // abaixo da média conta de baixo ("5º menor"), acima conta de cima ("3º maior"); sem desvio, pela metade
+  const maior = Number.isFinite(dev) ? dev>=0 : pos <= Math.ceil(n/2);
+  return maior ? {k:pos, lado:'maior'} : {k:n-pos+1, lado:'menor'};
+}
+function frasePos(pos, n, mes, curta=false, dev=NaN){
   if(!Number.isFinite(pos) || !n) return '—';
   const nome = MESES[mes-1].toLowerCase();
-  let k, lado; if(pos <= Math.ceil(n/2)){ k=pos; lado='maior'; } else { k=n-pos+1; lado='menor'; }
+  const {k, lado} = ladoPos(pos, n, dev);
   if(curta) return k===1 ? `${lado} de ${n}` : `${k}º ${lado} de ${n}`;
   const base = `${lado} ${nome} em ${n} ${n===1?'ano':'anos'}`;
   return k===1 ? base : `${k}º ${base}`;
@@ -216,7 +252,7 @@ function tabelaNivel(T, ref){
   for(const t of T.values()){
     if(![...t.serie.keys()].some(ym=>ym<=ref)) continue;
     const mt = metricas(t.serie, ref);
-    out.push({code:t.code, name:t.name, ...mt, frase:frasePos(mt.posMes, mt.nMes, ref%100), fraseCurta:frasePos(mt.posMes, mt.nMes, ref%100, true)});
+    out.push({code:t.code, name:t.name, uf:t.uf, bioma:t.bioma, ...mt, frase:frasePos(mt.posMes, mt.nMes, ref%100, false, mt.dev), fraseCurta:frasePos(mt.posMes, mt.nMes, ref%100, true, mt.dev)});
   }
   return out;
 }
@@ -325,6 +361,24 @@ function svgSerieMes(pts, anoRef, media, {W=600, H=360, unid=1e6, rot='Superfíc
   return s.join('');
 }
 
+/** Barras verticais: o mesmo mês em cada ano (ano do boletim em azul-escuro) + média tracejada. Eixo começa em zero. */
+function svgBarrasAno(pts, anoRef, media, {W=600, H=360, unid=1e6, rot='Superfície de água (Mha)', dec=1}={}){
+  const vs = pts.map(p=>p.v/unid), tk = ticks(0, Math.max(...vs, media/unid)*1.08, 5), hi=tk[tk.length-1];
+  const m={l:62,r:58,t:22,b:30}, n=pts.length, bw=(W-m.l-m.r)/n;
+  const y = v => m.t + (H-m.t-m.b)*(1-v/hi);
+  const s=[`<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" ${FONTE}>`];
+  eixoY(s, tk, y, m, W, v=>nf(v,0), rot, H);
+  pts.forEach((p,i)=>{ const v=p.v/unid, x=m.l+i*bw, atual=p.ano===anoRef;
+    s.push(`<rect x="${x+bw*0.16}" y="${y(v)}" width="${bw*0.68}" height="${y(0)-y(v)}" fill="${atual?'#0d1b5e':'#8fbde9'}"/>`);
+    s.push(`<text x="${x+bw/2}" y="${y(v)-5}" font-size="12" font-weight="${atual?700:500}" text-anchor="middle" fill="${atual?'#0d1b5e':'#333'}">${nf(v,dec)}</text>`);
+    s.push(`<text x="${x+bw/2}" y="${H-m.b+16}" font-size="12" font-weight="${atual?700:400}" text-anchor="middle" fill="#333">${p.ano}</text>`); });
+  const ym = y(media/unid);
+  s.push(`<line x1="${m.l}" x2="${W-m.r+6}" y1="${ym}" y2="${ym}" stroke="#e8862a" stroke-width="2" stroke-dasharray="6 4"/>`);
+  s.push(`<text x="${W-m.r+9}" y="${ym-2}" font-size="11.5" font-weight="700" fill="#c46a12">média</text><text x="${W-m.r+9}" y="${ym+12}" font-size="11.5" font-weight="700" fill="#c46a12">${nf(media/unid,dec)}</text>`);
+  s.push('</svg>');
+  return s.join('');
+}
+
 /** Barras horizontais da diferença absoluta vs média (ganho azul, perda vermelho-escuro) */
 function svgBarras(rows, {W=560, lh=null, rotX='Diferença absoluta vs média histórica do mês'}={}){
   lh = lh || (rows.length<=8 ? 38 : rows.length<=14 ? 28 : 19);
@@ -404,6 +458,10 @@ function triangulo(v, tam=88){
   const pts = ganho ? `${tam/2},2 ${tam-2},${tam*0.8} 2,${tam*0.8}` : `2,2 ${tam-2},2 ${tam/2},${tam*0.8}`;
   return `<svg width="${tam}" height="${tam*0.82}" viewBox="0 0 ${tam} ${tam*0.82}" ${FONTE}><polygon points="${pts}" fill="${cor}"/><text x="${tam/2}" y="${ganho?tam*0.62:tam*0.36}" font-size="${tam*0.22}" font-weight="700" fill="#fff" text-anchor="middle">${pctAbs(v)}</text></svg>`;
 }
+function anel2(nAb, n, tam=58){
+  const r=tam/2-6, c=2*Math.PI*r, f=n ? nAb/n : 0;
+  return `<span class="anel"><svg width="${tam}" height="${tam}" viewBox="0 0 ${tam} ${tam}"><circle cx="${tam/2}" cy="${tam/2}" r="${r}" fill="none" stroke="#4a8fdb" stroke-width="10"/><circle cx="${tam/2}" cy="${tam/2}" r="${r}" fill="none" stroke="#8b1e1e" stroke-width="10" stroke-dasharray="${c*f} ${c}" transform="rotate(-90 ${tam/2} ${tam/2})"/></svg><span class="p neg">${nAb} de ${n}</span></span>`;
+}
 function anel(p, tam=46){
   const r=tam/2-5, c=2*Math.PI*r, f=Math.max(0,Math.min(1,p/100));
   return `<span class="anel"><svg width="${tam}" height="${tam}" viewBox="0 0 ${tam} ${tam}"><circle cx="${tam/2}" cy="${tam/2}" r="${r}" fill="none" stroke="#cfe2f6" stroke-width="8"/><circle cx="${tam/2}" cy="${tam/2}" r="${r}" fill="none" stroke="#4a8fdb" stroke-width="8" stroke-dasharray="${c*f} ${c}" transform="rotate(-90 ${tam/2} ${tam/2})"/></svg><span class="p">${nf(p,0)}%</span></span>`;
@@ -448,8 +506,10 @@ function slideCapa(ref){
     <div class="bola" style="width:360px;height:360px;right:120px;bottom:-170px;background:#4a8fdb;opacity:.85"></div>
     <div class="bola" style="width:150px;height:150px;right:470px;bottom:110px;background:#a9cdf3;opacity:.8"></div>
     <img src="${LOGO}" style="height:78px;width:auto;align-self:flex-start;margin-bottom:60px" alt="MapBiomas Água">
-    <h1>Superfície de água no Brasil em ${mes.toLowerCase()} de ${ano}</h1>
-    <div class="sub">Boletim mensal do Monitor da Água · série desde ${ANO_INICIO}</div>
+    <div class="sub" style="font-weight:600;color:#3b7dd8;margin-bottom:6px">Monitor da Água</div>
+    <h1>Superfície de água no Brasil</h1>
+    <div class="sub">Período: ${ANO_INICIO} a ${mes.toLowerCase()} de ${ano}</div>
+    <div class="sub" style="font-size:18px;margin-top:4px">Boletim mensal</div>
     <div style="height:6px;width:460px;margin:34px 0 18px;background:linear-gradient(90deg,#3d7fd4 0 30%,#8bb9ec 30% 55%,#4a8fdb 55% 78%,#a9cdf3 78%)"></div>
     <i style="color:#666;font-size:14px">${VERSAO}</i></section>`;
 }
@@ -462,7 +522,11 @@ function slideBrasil(R, ref){
   let acima=0, nm=0; const abaixoNomes=[];
   for(let mm=1; mm<=mes; mm++){ const mt=metricas(R.sBR, ano*100+mm); if(Number.isFinite(mt.dev)){ nm++; if(mt.dev>=0) acima++; else abaixoNomes.push(MES3[mm-1].toLowerCase()); } }
   const extremoAno = R.serieAno.reduce((x,y)=>y.v>x.v?y:x), minimoAno = R.serieAno.reduce((x,y)=>y.v<x.v?y:x);
-  return slide(`Superfície de água no Brasil em ${mesL} de ${ano}`, `
+  const saz = varSazonal(R.sBR, ref);
+  const fraseMeses = acima===0 ? `ficou <span class="dneg">abaixo da média histórica</span> (linha laranja) em <b>todos os ${nm} meses</b>`
+                   : acima===nm ? `ficou <span class="dest">acima da média histórica</span> (linha laranja) em <b>todos os ${nm} meses</b>`
+                   : `ficou <span class="dest">acima da média histórica</span> (linha laranja) em <b>${acima} de ${nm} meses</b>.<br>Ficou <span class="dneg">abaixo</span> em ${abaixoNomes.join(', ')}`;
+  return slide(`Superfície de água no <span class="hl">Brasil</span> em ${mesL} de ${ano}`, `
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:16px;align-items:center">
       <div class="txt">Em <span class="dest">${mesL} de ${ano}</span>, o Brasil apresentou uma superfície de água de<div class="grande" style="margin-top:6px">${mha(b.agua)}</div></div>
       <div class="callout">${triangulo(b.dev,76)}<div class="txt" style="font-size:13.5px">${acimaAbaixo(b.dev)} de ${mesL} (<b>${mha(b.media)}</b>, ${R.anoIni}–${ano})</div></div>
@@ -472,15 +536,29 @@ function slideBrasil(R, ref){
     <div style="display:grid;grid-template-columns:1.15fr 1fr;gap:26px;min-height:0">
       <div class="col">
         ${graf(`Superfície de água mensal no Brasil (${R.anoIni} - ${ano})`, svgLinhasMensais(R.sBR, ref, {W:640,H:360,unid:1e6,rot:'Superfície de água (Mha)',dec:1,legenda:true}), csv1, '01_brasil_superficie_mensal_por_ano')}
-        <div class="msg">Em ${ano}, a linha azul-escura ficou <b>acima da média</b> (laranja) em <b>${acima} de ${nm} meses</b>${abaixoNomes.length?`; abaixo em ${abaixoNomes.join(', ')}`:''}. De ${nomeMesAnt(ref)} para ${mesL}, a superfície de água <b>${b.difAnt>=0?'aumentou':'diminuiu'} ${haTxt(Math.abs(b.difAnt),false)}</b> (${pctS(b.pctAnt)}).</div>
+        <div class="msg">Em ${ano}, a superfície de água do Brasil (linha azul-escura) ${fraseMeses}.<br>De ${nomeMesAnt(ref)} para ${mesL}, a superfície de água <b>${b.difAnt>=0?'aumentou':'diminuiu'} ${haTxt(Math.abs(b.difAnt),false)}</b> (${pctS(b.pctAnt)})${Number.isFinite(saz)?`; nos anos anteriores, essa passagem variou em média ${pctS(saz)} (efeito da estação)`:''}.</div>
       </div>
       <div class="col">
-        ${graf(`Superfície de água em ${mesL}, por ano (${R.anoIni} - ${ano})`, svgSerieMes(R.serieAno, ano, b.media, {W:560,H:360}), csv2, `02_brasil_${slug(mesL)}_por_ano`)}
-        <div class="msg"><b>${b.frase[0].toUpperCase()+b.frase.slice(1)}</b> (série desde ${R.anoIni}). O maior ${mesL} foi em <b>${extremoAno.ano}</b> (${mha(extremoAno.v)}) e o menor em <b>${minimoAno.ano}</b> (${mha(minimoAno.v)}). No ranking de todos os meses, ${mesL} de ${ano} é o <b>${nf(b.rankHist)}º de ${b.nHist}</b>.</div>
+        ${graf(`Superfície de água em ${mesL} no Brasil, por ano (${R.anoIni} - ${ano})`, svgBarrasAno(R.serieAno, ano, b.media, {W:560,H:360}), csv2, `02_brasil_${slug(mesL)}_por_ano`)}
+        <div class="msg"><b>${cap1(fraseSuperficie(b, mes, 'no Brasil', R.anoIni))}</b>.<br>A maior superfície de água em ${mesL} no Brasil foi em <b>${extremoAno.ano}</b> (${mha(extremoAno.v)}) e a menor em <b>${minimoAno.ano}</b> (${mha(minimoAno.v)}).</div>
       </div>
     </div>`, 'grid-template-rows:auto 1fr');
 }
 
+/** "3ª menor superfície de água em outubro no Brasil desde 2019" */
+function fraseSuperficie(r, mes, onde, anoIni){
+  if(!Number.isFinite(r.posMes) || !r.nMes) return '';
+  const {k, lado} = ladoPos(r.posMes, r.nMes, r.dev);
+  return `${k===1?'':k+'ª '}${lado} superfície de água em ${MESES[mes-1].toLowerCase()} ${onde} desde ${anoIni}`;
+}
+const cap1 = t => t ? t[0].toUpperCase()+t.slice(1) : t;
+/** Variação média entre o mês anterior e o mês de referência nos anos anteriores (ritmo sazonal) */
+function varSazonal(serie, ref){
+  const mes=ref%100, ano=Math.floor(ref/100), xs=[];
+  for(const [ym,v] of serie){ const a=Math.floor(ym/100); if(ym%100!==mes || a>=ano) continue;
+    const va = serie.get(mesAnterior(ym)); if(va>0) xs.push((v-va)/va*100); }
+  return xs.length ? xs.reduce((p,c)=>p+c,0)/xs.length : NaN;
+}
 function resumoNivel(nv, tab, ref){
   const mesL = MESES[ref%100-1].toLowerCase();
   const val = tab.filter(r=>Number.isFinite(r.dev)), abaixo = val.filter(r=>r.dev<0);
@@ -511,15 +589,16 @@ function msgMapa(nv, val){
 function msgGrafico(nv, val, ref){
   const g = val.filter(r=>r.dif>0), p = val.filter(r=>r.dif<0);
   const sg = g.reduce((a,r)=>a+r.dif,0), sp = p.reduce((a,r)=>a+r.dif,0);
-  const subiram = val.filter(r=>r.difAnt>0).length;
-  return `No gráfico, <b>${g.length}</b> ${g.length===1?nv.um.replace(/^(região|bacia)$/, '$1'):(nv.ch==='bioma'?'biomas':nv.ch==='estado'?'UFs':'bacias')} ficaram acima da média (<span class="dest">${haTxt(sg)}</span>) e <b>${p.length}</b> abaixo (<span class="dneg">${haTxt(sp)}</span>), saldo de <b>${haTxt(sg+sp)}</b>. Em relação a ${nomeMesAnt(ref)}, <b>${subiram} de ${val.length}</b> tiveram aumento de superfície de água.`;
+  return `No gráfico, <b>${g.length}</b> ${g.length===1?nv.um.replace(/^(região|bacia)$/, '$1'):(nv.ch==='bioma'?'biomas':nv.ch==='estado'?'UFs':'bacias')} ficaram acima da média (<span class="dest">${haTxt(sg)}</span>) e <b>${p.length}</b> abaixo (<span class="dneg">${haTxt(sp)}</span>), saldo de <b>${haTxt(sg+sp)}</b>.`;
 }
 
 /** Caixa do mês anterior: maior aumento e maior redução em hectares */
-function caixaMesAnt(ordAnt, mAnt){
+function caixaMesAnt(ordAnt, mAnt, nomePl){
   const up = ordAnt.find(r=>r.dif>0), dn = ordAnt.slice().reverse().find(r=>r.dif<0);
   if(!up && !dn) return '';
-  return `<div class="caixa" style="font-size:12.5px;border-style:dashed"><span style="font-size:10px;letter-spacing:.05em;color:#777">EM RELAÇÃO A ${mAnt.toUpperCase()}</span><br>`
+  const subiram = ordAnt.filter(r=>r.dif>0).length;
+  return `<div class="caixa" style="font-size:12.5px;border-style:dashed"><span style="font-size:10px;letter-spacing:.05em;color:#777">EM RELAÇÃO A ${mAnt.toUpperCase()} (MÊS ANTERIOR)</span><br>`
+    + `<b>${subiram} de ${ordAnt.length}</b> ${nomePl} tiveram aumento de superfície de água<br>`
     + (up ? `Maior aumento: <b class="dest">${esc(up.name)}</b> <b>${haTxt(up.dif)}</b> (${pctS(up.dev)})<br>` : 'Nenhum território aumentou.<br>')
     + (dn ? `Maior redução: <b class="dneg">${esc(dn.name)}</b> <b>${haTxt(dn.dif)}</b> (${pctS(dn.dev)})` : 'Nenhum território diminuiu.') + `</div>`;
 }
@@ -528,6 +607,7 @@ function slideNivelMapa(nv, tab, ref, geo, opts={}){
   if(!DADOS[nv.ch]) return slide(`${nv.rot}`, `<div class="caixa">Planilha <code>${nv.arq}</code> ainda não publicada em dados/.</div>`);
   const ano=Math.floor(ref/100), {mesL, val, abaixo, pAbaixo} = resumoNivel(nv, tab, ref);
   const mAnt = nomeMesAnt(ref);
+  const nomePl = nv.art.replace(/^(os|as) /,'');   // "biomas", "UFs", "bacias hidrográficas nível 1"
   const ord = val.slice().sort((a,b)=>b.dif-a.dif);
   // gráfico principal: diferença absoluta vs média (com topN: até N ganhos e até N perdas)
   const gan = ord.filter(r=>r.dif>0), per = ord.filter(r=>r.dif<0);
@@ -542,11 +622,11 @@ function slideNivelMapa(nv, tab, ref, geo, opts={}){
   // destaques: absolutos (ha) e relativos (%)
   const absG = gan[0], absP = per[per.length-1];
   const relOrd = val.slice().sort((a,b)=>b.dev-a.dev), relG = relOrd.find(r=>r.dev>0), relP = relOrd.slice().reverse().find(r=>r.dev<0);
-  const linhaRank = r => `${r.frase[0].toUpperCase()+r.frase.slice(1)} · <b>${nf(r.rankHist)}º de ${r.nHist}</b> no ranking histórico · vs ${mAnt}: <b class="${r.difAnt>=0?'dest':'dneg'}">${haTxt(r.difAnt)}</b>`;
+  const linhaRank = r => `${r.frase[0].toUpperCase()+r.frase.slice(1)} · <b>${nf(r.rankHist)}º de ${r.nHist}</b> no ranking histórico<br>vs ${mAnt}: <b class="${r.difAnt>=0?'dest':'dneg'}">${haTxt(r.difAnt)}</b>`;
   const caixaAbs = (r, ganho) => r ? `<div class="caixa" style="font-size:13px"><span style="font-size:10px;letter-spacing:.05em;color:#777">${ganho?'MAIOR GANHO ABSOLUTO':'MAIOR PERDA ABSOLUTA'}</span><br><b class="${ganho?'dest':'dneg'}" style="font-size:16px">${esc(r.name)}</b>: <b style="font-size:16px">${haTxt(r.dif)}</b> em relação à média histórica de ${mesL} (${nf(r.agua)} ha vs ${nf(r.media)} ha)<br><span style="font-size:11.5px">${linhaRank(r)}</span></div>`
                                       : `<div class="caixa" style="font-size:13px">Nenhum território ficou ${ganho?'acima':'abaixo'} da média histórica.</div>`;
   const caixaRel = (r, ganho) => r ? `<div class="msg" style="border-left-color:${ganho?'#2b6cc4':'#8b1e1e'}"><b>${ganho?'Maior ganho relativo':'Maior perda relativa'}:</b> <b class="${ganho?'dest':'dneg'}">${esc(r.name)}</b>, <b>${pctS(r.dev)}</b> (${haTxt(r.dif)})</div>` : '';
-  return slide(`Superfície de água ${opts.titulo||('n'+(nv.ch==='bioma'?'os':'as')+' '+nv.rot.toLowerCase())} em ${mesL} de ${ano}`, `
+  return slide(`Superfície de água ${opts.titulo} em ${mesL} de ${ano}`, `
     <div class="col">
       ${graf(`${opts.tituloMapa||('Desvio da superfície de água por '+nv.um)} em ${mesL} de ${ano} em relação à média histórica (%)`, svgMapa(geo, tab, {W:520,H:430,rotulos:opts.rotulos||'nenhum',destaque:new Set([relG?.code,relP?.code].filter(Boolean))}), csvLinhas(val), `${opts.n}_mapa_${slug(nv.rot)}`)}
       ${caixaRel(relG, true)}${caixaRel(relP, false)}
@@ -558,11 +638,11 @@ function slideNivelMapa(nv, tab, ref, geo, opts={}){
       <div class="msg">${msgGrafico(nv, val, ref)}</div>
     </div>
     <div style="display:flex;flex-direction:column;gap:10px">
-      <div class="callout">${anel(pAbaixo)}</div>
-      <div class="txt" style="margin-top:-8px;font-size:13.5px">${nv.das} <span class="dest">(${abaixo.length} de ${val.length})</span> estiveram com superfície de água <span class="dneg">abaixo da média histórica</span> de ${mesL}</div>
+      <div class="callout">${anel2(abaixo.length, val.length)}</div>
+      <div class="txt" style="margin-top:-8px;font-size:13.5px">${nomePl} ficaram com superfície de água <span class="dneg">abaixo da média histórica</span> de ${mesL}</div>
       ${caixaAbs(absG, true)}
       ${caixaAbs(absP, false)}
-      ${caixaMesAnt(ordAnt, mAnt)}
+      ${caixaMesAnt(ordAnt, mAnt, nomePl)}
     </div>`, 'grid-template-columns:1fr 1.15fr .82fr');
 }
 
@@ -574,19 +654,25 @@ function slideBiomasMensal(R, ref){
   const meses = (t)=>{ let n=0, ab=0; for(let mm=1;mm<=ref%100;mm++){ const mt=metricas(t.serie, ano*100+mm); if(Number.isFinite(mt.dev)){ n++; if(mt.dev<0) ab++; } } return {n, ab}; };
   const info = lista.map(t=>({t, ...meses(t), r: tab.find(r=>r.code===t.code)}));
   const todosAbaixo = info.filter(i=>i.n && i.ab===i.n), todosAcima = info.filter(i=>i.n && i.ab===0);
-  const pior = info.filter(i=>i.r).sort((a,b)=>a.r.dev-b.r.dev)[0];
+  const comR = info.filter(i=>i.r && Number.isFinite(i.r.dev)).sort((a,b)=>a.r.dev-b.r.dev);
+  const pior = comR[0]?.r.dev<0 ? comR[0] : null, melhor = comR[comR.length-1]?.r.dev>0 ? comR[comR.length-1] : null;
+  const ART = {'Amazônia':'a','Caatinga':'a','Cerrado':'o','Mata Atlântica':'a','Pampa':'o','Pantanal':'o'};
+  const destBioma = (i, ganho) => `<div class="callout">${triangulo(i.r.dev,70)}<div class="txt" style="font-size:14px">${cap1(ART[i.t.name]||'')} <span class="${ganho?'dest':'dneg'}">${esc(i.t.name)}</span> teve ${ganho?'o maior ganho relativo':'a maior perda relativa'} entre os biomas: <b class="${ganho?'dest':'dneg'}">${pctS(i.r.dev)}</b> em relação à média histórica de ${mesL} — ${i.r.frase}</div></div>`;
   const graficos = lista.map(t=>{
     const csv=[['ano','mes','agua_ha'], ...[...t.serie.entries()].filter(([ym])=>ym<=ref).sort((a,b)=>a[0]-b[0]).map(([ym,v])=>[Math.floor(ym/100), ym%100, Math.round(v)])];
     return graf(esc(t.name), svgLinhasMensais(t.serie, ref, {W:420,H:215}), csv, `bioma_${slug(t.name)}_mensal`);
   }).join('');
   const nomes = arr => arr.map(i=>`<b>${esc(i.t.name)}</b>`).join(', ').replace(/, ([^,]*)$/,' e $1');
-  return slide(`Superfície de água mensal nos biomas (${R.anoIni} - ${ano})`, `
+  return slide(`Superfície de água mensal nos <span class="hl">biomas</span> (${R.anoIni} - ${ano})`, `
     <div style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,1fr);gap:4px 18px;min-height:0">${graficos}</div>
-    <div style="display:flex;flex-direction:column;gap:16px;justify-content:center">
-      ${pior?`<div class="callout">${triangulo(pior.r.dev)}<div class="txt">Em ${mesL} de ${ano}, a <span class="dest">${esc(pior.t.name)}</span> ficou ${acimaAbaixo(pior.r.dev)} — ${pior.r.frase}</div></div>`:''}
+    <div style="display:flex;flex-direction:column;gap:14px;padding-top:6px">
+      <div class="txt" style="font-size:13px;color:#555">Em ${mesL} de ${ano}:</div>
+      ${pior?destBioma(pior,false):''}
+      ${melhor?destBioma(melhor,true):''}
       ${todosAbaixo.length?`<div class="caixa">${nomes(todosAbaixo)} ${todosAbaixo.length>1?'tiveram':'teve'} <span class="dneg">todos os meses de ${ano}</span> até ${mesL} abaixo da média histórica</div>`:''}
       ${todosAcima.length?`<div class="caixa">${nomes(todosAcima)} ${todosAcima.length>1?'tiveram':'teve'} <span class="dest">todos os meses de ${ano}</span> até ${mesL} acima da média histórica</div>`:''}
-      <div class="txt" style="font-size:12.5px;display:grid;gap:6px;margin-top:8px">
+      <div class="leg" style="margin-top:auto">
+        <b>LEGENDA DOS GRÁFICOS</b>
         <span><svg width="30" height="8"><line x1="0" x2="30" y1="4" y2="4" stroke="#0d1b5e" stroke-width="3.2"/></svg> Superfície de água mensal de ${ano}</span>
         <span><svg width="30" height="8"><line x1="0" x2="30" y1="4" y2="4" stroke="#e8862a" stroke-width="2.6"/></svg> Média mensal histórica de ${R.anoIni} a ${ano}</span>
         <span><svg width="30" height="10"><defs><linearGradient id="gl2"><stop offset="0" stop-color="${corAno(0)}"/><stop offset="1" stop-color="${corAno(1)}"/></linearGradient></defs><rect width="30" height="10" fill="url(#gl2)"/></svg> Anos anteriores (${R.anoIni} claro → ${ano-1} escuro)</span>
@@ -614,7 +700,7 @@ function slideBacias(R, ref){
 function tabelaRank(lista, titulo, refYm, cor){
   const linhas = lista.map(r=>`<tr${r.ym===refYm?' style="background:#fff3c4;font-weight:700"':''}><td>${r.rank}º</td><td>${r.rot}</td><td>${nf(r.v)}</td><td>${nf(r.media)}</td><td style="color:${r.dev<0?'#8b1e1e':'#2b6cc4'};font-weight:600">${pctS(r.dev)}</td></tr>`).join('');
   return `<div><div class="tit-graf" style="color:${cor}">${titulo}</div>
-    <table class="rk"><thead><tr><th>Rank</th><th>Mês</th><th>Água no mês (ha)</th><th>Média do mês (ha)</th><th>Desvio</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
+    <table class="rk"><thead><tr><th>Rank</th><th>Mês</th><th>Água no mês (ha)</th><th>Média do mês (ha)</th><th>Desvio (%)</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
 }
 function slideRankingHistorico(R, ref){
   const ano=Math.floor(ref/100), mes=ref%100, mesL=MESES[mes-1].toLowerCase();
@@ -624,31 +710,74 @@ function slideRankingHistorico(R, ref){
                     .sort((a,b)=>b.dev-a.dev);
   todos.forEach((r,i)=>{ r.rank = i>0 && r.dev===todos[i-1].dev ? todos[i-1].rank : i+1; });
   const N=todos.length, b=R.brasil, atual=todos.find(r=>r.ym===ref);
-  const ganho=todos.slice(0,20), perda=todos.slice(-20).reverse();
+  const ganho=todos.slice(0,10), perda=todos.slice(-10).reverse();
   const csv=[['rank_geral','mes','ano','agua_mes_ha','media_mes_ha','desvio_pct'], ...todos.map(r=>[r.rank, r.ym%100, Math.floor(r.ym/100), Math.round(r.v), Math.round(r.media), r.dev.toFixed(1)])];
   GRAF['rk']={svg:'', csv, nome:'11_brasil_ranking_historico_meses'};
-  return slide(`Ranking histórico da superfície de água no Brasil (${R.anoIni} - ${ano})`, `
+  return slide(`Ranking histórico da superfície de água no <span class="hl">Brasil</span> (${R.anoIni} - ${ano})`, `
     <div style="display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:22px;align-items:center">
-      <div class="txt">${MESES[mes-1]} de ${ano} ocupa a posição<div class="grande" style="margin:6px 0">${nf(atual.rank)}º <span style="font-size:22px;color:#444">de ${N} meses</span></div>no ranking histórico geral (1 = maior ganho em relação à média do mês)</div>
+      <div class="txt">${MESES[mes-1]} de ${ano} ocupa a posição<div class="grande" style="margin:6px 0">${nf(atual.rank)}º <span style="font-size:22px;color:#444">de ${N} meses</span></div>no ranking histórico geral (1 = maior ganho relativo, em %, em relação à média do mês)</div>
       <div class="caixa"><span class="big">${b.frase[0].toUpperCase()+b.frase.slice(1)}</span><br>entre os ${b.nMes} ${mesL}s da série histórica</div>
       <div class="caixa">Desvio de <span class="${b.dev>=0?'dest':'dneg'}">${pctS(b.dev)}</span> em relação à média de ${mesL} (${mha(b.media)}).<br><span style="font-size:12.5px">Mês com maior perda da série: <b>${perda[0].rot}</b> (${pctS(perda[0].dev)}) · maior ganho: <b>${ganho[0].rot}</b> (${pctS(ganho[0].dev)})</span></div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:26px;min-height:0;position:relative">
       <span class="acoes"><button onclick="baixarCSV('rk')">CSV</button></span>
-      ${tabelaRank(perda, '20 meses com MAIS PERDA de superfície de água', ref, '#8b1e1e')}
-      ${tabelaRank(ganho, '20 meses com MAIS GANHO de superfície de água', ref, '#2b6cc4')}
+      ${tabelaRank(perda, '10 meses com MAIOR PERDA RELATIVA de superfície de água', ref, '#8b1e1e')}
+      ${tabelaRank(ganho, '10 meses com MAIOR GANHO RELATIVO de superfície de água', ref, '#2b6cc4')}
     </div>
     <div class="txt" style="font-size:11.5px;color:#555">O ranking compara cada mês com a média histórica do <b>mesmo mês do calendário</b> (ex.: dezembro de ${ano} vs média de todos os dezembros), considerando a série até ${mesL} de ${ano}. Brasil = soma dos biomas.${ganho.concat(perda).some(r=>r.ym===ref)?' A linha em amarelo é o mês deste boletim.':''}</div>`,
     'grid-template-rows:auto 1fr auto');
 }
 
+function slideMunicipios(R, ref){
+  const ano=Math.floor(ref/100), mes=ref%100, mesL=MESES[mes-1].toLowerCase();
+  const titulo = `Superfície de água nos <span class="hl">municípios</span> em ${mesL} de ${ano}`;
+  if(!DADOS_MUN) return slide(titulo, `<div class="caixa" style="align-self:center;justify-self:center;max-width:760px;font-size:15px">
+      <b>Planilha de municípios ainda não publicada.</b><br><br>Para este slide aparecer, coloque <code>dados/${MUN.arq}</code> com as mesmas colunas das outras planilhas
+      (<code>feature_id, nome, ano, mes, ha_agua</code>) e, se possível, <code>uf</code> e <code>bioma</code>
+      (uma linha por município × bioma × mês). O slide mostra os municípios com maiores perdas e ganhos de superfície de água
+      em relação à média histórica do mês e o destaque de cada bioma.</div>`);
+  const tab = tabelaNivel(DADOS_MUN, ref).filter(r=>Number.isFinite(r.dif) && r.media >= MUN.minMediaHa);
+  const rot = r => `${r.name}${r.uf?` (${r.uf})`:''}`;
+  const nomeCont = {}; tab.forEach(r=>{ nomeCont[rot(r)] = (nomeCont[rot(r)]||0)+1; });
+  const rotulo = r => nomeCont[rot(r)]>1 && r.bioma ? `${rot(r)} · ${r.bioma}` : rot(r);
+  const ord = tab.slice().sort((a,b)=>a.dif-b.dif);
+  const perdas = ord.filter(r=>r.dif<0).slice(0,10).map(r=>({...r, name:rotulo(r)}));
+  const ganhos = ord.filter(r=>r.dif>0).reverse().slice(0,10).map(r=>({...r, name:rotulo(r)}));
+  const csvM = rows => [['codigo','municipio','uf','bioma','agua_mes_ha','media_mes_ha','dif_ha','desvio_pct','frase_posicao'],
+    ...rows.map(r=>[r.code, r.name, r.uf, r.bioma, Math.round(r.agua), Math.round(r.media), Math.round(r.dif), Number.isFinite(r.dev)?r.dev.toFixed(1):'', r.frase])];
+  // destaque por bioma
+  const biomas = [...new Set(tab.map(r=>r.bioma).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt'));
+  const linhasB = biomas.map(bi=>{
+    const xs = tab.filter(r=>r.bioma===bi).sort((a,b)=>a.dif-b.dif), p=xs[0], g=xs[xs.length-1];
+    const cel = (r, ganho) => r && (ganho ? r.dif>0 : r.dif<0) ? `<b class="${ganho?'dest':'dneg'}">${esc(rot(r))}</b><br>${haTxt(r.dif)} (${pctS(r.dev)})` : '—';
+    return `<tr><td style="text-align:left;font-weight:700">${esc(bi)}</td><td style="text-align:left">${cel(p,false)}</td><td style="text-align:left">${cel(g,true)}</td></tr>`;
+  }).join('');
+  const tabelaBioma = biomas.length ? `<div><div class="tit-graf">Destaques por bioma</div>
+    <table class="rk" style="font-size:11.5px"><thead><tr><th style="text-align:left">Bioma</th><th style="text-align:left">Maior perda</th><th style="text-align:left">Maior ganho</th></tr></thead><tbody>${linhasB}</tbody></table></div>`
+    : `<div class="caixa" style="font-size:12.5px">A planilha não tem a coluna <code>bioma</code>; com ela, aparece aqui o município de maior perda e de maior ganho em cada bioma.</div>`;
+  const p0 = perdas[0], g0 = ganhos[0], nAb = tab.filter(r=>r.dif<0).length;
+  return slide(titulo, `
+    <div class="col">
+      ${graf(`10 municípios com maiores perdas em relação à média histórica`, svgBarras(perdas, {W:500, lh:38}), csvM(perdas), '12_municipios_maiores_perdas')}
+      ${p0?`<div class="msg" style="border-left-color:#8b1e1e"><b>Maior perda:</b> <b class="dneg">${esc(p0.name)}</b>${p0.bioma?` (${esc(p0.bioma)})`:''}, <b>${haTxt(p0.dif)}</b> (${pctS(p0.dev)}) em relação à média de ${mesL} — ${p0.frase}</div>`:''}
+    </div>
+    <div class="col">
+      ${graf(`10 municípios com maiores ganhos em relação à média histórica`, svgBarras(ganhos, {W:500, lh:38}), csvM(ganhos), '13_municipios_maiores_ganhos')}
+      ${g0?`<div class="msg"><b>Maior ganho:</b> <b class="dest">${esc(g0.name)}</b>${g0.bioma?` (${esc(g0.bioma)})`:''}, <b>${haTxt(g0.dif)}</b> (${pctS(g0.dev)}) em relação à média de ${mesL} — ${g0.frase}</div>`:''}
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;min-height:0">
+      ${tabelaBioma}
+      <div class="txt" style="font-size:11.5px;color:#555"><b>${nf(nAb)} de ${nf(tab.length)}</b> municípios ficaram abaixo da média histórica de ${mesL}. Ranking pela diferença em hectares; municípios com grandes rios, lagos e reservatórios aparecem mais. Ficam de fora municípios com menos de ${nf(MUN.minMediaHa)} ha de água em média no mês.</div>
+    </div>`, 'grid-template-columns:1fr 1fr 1.05fr');
+}
+
 /* ===================== MONTAGEM ===================== */
-let DADOS=null, GEO={}; const FALTANDO=[]; let AVISO_REPETIDO='';
+let DADOS=null, DADOS_MUN=null, GEO={}; const FALTANDO=[]; let AVISO_REPETIDO='';
 function montar(ref){
   NUM=0; CONT=0; MAPA_CASADOS.length=0;
   const mes=ref%100, ano=Math.floor(ref/100);
   const sBR = serieBrasil(DADOS.bioma);
-  const b = metricas(sBR, ref); b.frase = frasePos(b.posMes, b.nMes, mes);
+  const b = metricas(sBR, ref); b.frase = frasePos(b.posMes, b.nMes, mes, false, b.dev);
   const hist = [...sBR.entries()].filter(([ym])=>ym<=ref);
   const mediaHist = hist.reduce((a,[,v])=>a+v,0)/hist.length;
   const vAnt = sBR.get((ano-1)*100+mes);
@@ -660,12 +789,13 @@ function montar(ref){
     tabs: Object.fromEntries(NIVEIS.map(nv=>[nv.ch, tabelaNivel(DADOS[nv.ch], ref)])),
   };
   let html = slideCapa(ref) + slideBrasil(R, ref)
-    + slideNivelMapa(NIVEIS[0], R.tabs.bioma, ref, GEO.bioma, {rotulos:'nome', n:'03', n2:'04', tituloMapa:'Desvio da superfície de água por bioma'})
+    + slideNivelMapa(NIVEIS[0], R.tabs.bioma, ref, GEO.bioma, {titulo:'nos <span class="hl">biomas</span>', rotulos:'nome', n:'03', n2:'04', tituloMapa:'Desvio da superfície de água por bioma'})
     + slideBiomasMensal(R, ref)
-    + slideNivelMapa(NIVEIS[1], R.tabs.estado, ref, GEO.estado, {titulo:'nas Unidades da Federação (UFs)', rotulos:'sigla', n:'05', n2:'06', tituloMapa:'Desvio da superfície de água por UF'})
-    + slideNivelMapa(NIVEIS[2], R.tabs.bacia_n1, ref, GEO.bacia_n1, {titulo:'nas bacias hidrográficas nível 1', n:'07', n2:'08', tituloMapa:'Desvio da superfície de água por bacia hidrográfica nível 1'})
-    + slideNivelMapa(NIVEIS[3], R.tabs.bacia_n2, ref, GEO.bacia_n2, {titulo:'nas bacias hidrográficas nível 2', topN:10, n:'09', n2:'10', tituloMapa:'Desvio da superfície de água por bacia hidrográfica nível 2'})
-    + slideRankingHistorico(R, ref);
+    + slideNivelMapa(NIVEIS[1], R.tabs.estado, ref, GEO.estado, {titulo:'nas <span class="hl">Unidades da Federação (UFs)</span>', rotulos:'sigla', n:'05', n2:'06', tituloMapa:'Desvio da superfície de água por UF'})
+    + slideNivelMapa(NIVEIS[2], R.tabs.bacia_n1, ref, GEO.bacia_n1, {titulo:'nas <span class="hl">bacias hidrográficas nível 1</span>', n:'07', n2:'08', tituloMapa:'Desvio da superfície de água por bacia hidrográfica nível 1'})
+    + slideNivelMapa(NIVEIS[3], R.tabs.bacia_n2, ref, GEO.bacia_n2, {titulo:'nas <span class="hl">bacias hidrográficas nível 2</span>', topN:10, n:'09', n2:'10', tituloMapa:'Desvio da superfície de água por bacia hidrográfica nível 2'})
+    + slideRankingHistorico(R, ref)
+    + slideMunicipios(R, ref);
   document.getElementById('folhas').innerHTML = html;
   window.__BOLETIM__ = {ref, brasil:b, mediaHist, extremos:Object.fromEntries(NIVEIS.map(nv=>[nv.ch, extremos(R.tabs[nv.ch])])), tabelas:R.tabs, mapasCasados:[...MAPA_CASADOS]};
   document.getElementById('dump').textContent = JSON.stringify(window.__BOLETIM__);
@@ -691,6 +821,9 @@ async function iniciar(){
       const nomesGeo = GEO[nv.ch] ? GEO[nv.ch].features.map(f=>String((f.properties||{}).name||'')) : (nv.ch==='estado' ? Object.keys(UF_SIGLA) : []);
       DADOS[nv.ch] = lerNivel(await r.text(), nv.arq, nomesGeo);
     }));
+    DADOS_MUN = null;
+    try{ const r = await fetch(DADOS_BASE + MUN.arq, {cache:'no-cache'}); if(r.ok) DADOS_MUN = lerMunicipios(await r.text()); }
+    catch(e){ FALTANDO.push(`${MUN.arq} (${e.message})`); }
     const yms = [...serieBrasil(DADOS.bioma).keys()].sort((a,b)=>b-a);
     const sel = document.getElementById('selMes');
     sel.innerHTML = yms.slice(0,36).map(ym=>`<option value="${ym}">${String(ym%100).padStart(2,'0')}/${Math.floor(ym/100)}</option>`).join('');
