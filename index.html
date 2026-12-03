@@ -755,7 +755,16 @@ function slideMunicipios(R, ref){
   }).join('');
   const tabelaBioma = biomas.length ? `<div><div class="tit-graf">Destaques por bioma</div>
     <table class="rk" style="font-size:11.5px"><thead><tr><th style="text-align:left">Bioma</th><th style="text-align:left">Maior perda</th><th style="text-align:left">Maior ganho</th></tr></thead><tbody>${linhasB}</tbody></table></div>`
-    : `<div class="caixa" style="font-size:12.5px">A planilha não tem a coluna <code>bioma</code>; com ela, aparece aqui o município de maior perda e de maior ganho em cada bioma.</div>`;
+    : (() => {   // sem coluna bioma: maior perda e maior ganho (em ha) de cada região
+      const REG = {Norte:'RO AC AM RR PA AP TO', Nordeste:'MA PI CE RN PB PE AL SE BA', 'Centro-Oeste':'MS MT GO DF', Sudeste:'MG ES RJ SP', Sul:'PR SC RS'};
+      const cel = (r, ganho) => r && (ganho ? r.dif>0 : r.dif<0) ? `<b class="${ganho?'dest':'dneg'}">${esc(rot(r))}</b><br>${haTxt(r.dif)}` : '—';
+      const lin = Object.entries(REG).map(([reg, ufs])=>{
+        const xs = tab.filter(r=>ufs.split(' ').includes(r.uf)).sort((a,b)=>a.dif-b.dif);
+        return `<tr><td style="text-align:left;font-weight:700">${reg}</td><td style="text-align:left">${cel(xs[0],false)}</td><td style="text-align:left">${cel(xs[xs.length-1],true)}</td></tr>`;
+      }).join('');
+      return `<div><div class="tit-graf">Destaques por região</div>
+        <table class="rk" style="font-size:11.5px"><thead><tr><th style="text-align:left">Região</th><th style="text-align:left">Maior perda</th><th style="text-align:left">Maior ganho</th></tr></thead><tbody>${lin}</tbody></table></div>`;
+    })();
   const p0 = perdas[0], g0 = ganhos[0], nAb = tab.filter(r=>r.dif<0).length;
   return slide(titulo, `
     <div class="col">
