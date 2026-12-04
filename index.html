@@ -57,7 +57,10 @@
   .col{display:flex;flex-direction:column;min-height:0;gap:6px}
   .bloco{position:relative;display:flex;flex-direction:column;min-height:0}
   .bloco svg{width:100%;height:100%;min-height:0;flex:1}
-  .acoes{position:absolute;top:0;right:0;display:flex;gap:4px}
+  /* botões de download: canto de baixo do gráfico, só aparecem ao passar o mouse (não cobrem o título) */
+  .acoes{position:absolute;bottom:2px;right:2px;display:flex;gap:4px;opacity:0;transition:opacity .15s}
+  .bloco:hover .acoes,.acoes:focus-within{opacity:1}
+  @media (hover:none){.acoes{opacity:.85}}
   .acoes button{font:inherit;font-size:9px;font-weight:600;padding:2px 6px;border:1px solid #d5dbe4;border-radius:6px;background:#fff;cursor:pointer;color:#555}
   .erro{color:var(--verm);font-weight:700}
   table.rk{width:100%;border-collapse:collapse;font-size:13px}
@@ -484,7 +487,7 @@ let CONT=0;
 function graf(titulo, svg, csv, nome){
   const id='g'+(++CONT); GRAF[id]={svg, csv, nome};
   svg = svg.replace('<svg ', '<svg preserveAspectRatio="xMidYMin meet" ');   // desenho logo abaixo do título
-  return `<div class="bloco"><div class="tit-graf">${titulo}</div><span class="acoes"><button onclick="baixarPNG('${id}')">PNG</button><button onclick="baixarCSV('${id}')">CSV</button></span>${svg}</div>`;
+  return `<div class="bloco"><div class="tit-graf">${titulo}</div><span class="acoes"><button onclick="baixarPNG('${id}')" title="Baixar imagem do gráfico">⬇ PNG</button><button onclick="baixarCSV('${id}')" title="Baixar dados do gráfico">⬇ CSV</button></span>${svg}</div>`;
 }
 const csvLinhas = rows => [['codigo','nome','agua_mes_ha','media_mes_ha','dif_ha','desvio_pct','rank_historico','n_meses_historico','posicao_no_mes','n_anos_mes','frase_posicao','agua_mes_anterior_ha','dif_mes_anterior_ha','var_mes_anterior_pct'],
   ...rows.map(r=>[r.code, r.name, Math.round(r.agua), Math.round(r.media), Math.round(r.dif), Number.isFinite(r.dev)?r.dev.toFixed(1):'', r.rankHist, r.nHist, r.posMes, r.nMes, r.frase,
